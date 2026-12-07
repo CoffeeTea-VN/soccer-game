@@ -1,0 +1,109 @@
+// Golden Boot Cup — fixed scenes for screenshots (?shot=menu|match|goal|final).
+// Each scene is built from the same match state the real game uses, with a
+// fixed seed and a frozen clock, so the same URL always renders the same frame.
+
+import { PITCH, GOAL_Y } from './config.js';
+import { PHASE, resetPositions } from './world.js';
+
+function place(match, team, idx, x, y) {
+  const p = match.players[team * 5 + idx];
+  p.x = x; p.y = y; p.vx = 0; p.vy = 0;
+}
+
+export function applyShot(match, name) {
+  resetPositions(match, 0);
+  match.confetti = [];
+  match.crowdExcite = 0;
+  match.shake = 0;
+
+  if (name === 'menu') {
+    match.phase = PHASE.MENU;
+    match.score = [0, 0];
+    match.clock = 180;
+    return true;
+  }
+
+  if (name === 'match') {
+    // Mid-match: Saigon lead 1-0, 01:23 left, their forward driving at goal.
+    match.phase = PHASE.PLAY;
+    match.phaseTime = 0;
+    match.score = [1, 0];
+    match.clock = 83;
+    const cx = PITCH.x + PITCH.w / 2;
+    place(match, 0, 3, cx + 130, GOAL_Y - 90);
+    place(match, 0, 4, cx + 260, GOAL_Y + 110);
+    place(match, 0, 1, cx - 120, GOAL_Y - 160);
+    place(match, 0, 2, cx - 60, GOAL_Y + 170);
+    place(match, 0, 0, PITCH.x + 60, GOAL_Y);
+    place(match, 1, 1, cx + 210, GOAL_Y - 40);
+    place(match, 1, 2, cx + 180, GOAL_Y + 150);
+    place(match, 1, 3, cx + 420, GOAL_Y - 60);
+    place(match, 1, 4, cx + 380, GOAL_Y + 90);
+    place(match, 1, 0, PITCH.x + PITCH.w - 60, GOAL_Y);
+    match.ball.x = cx + 156; match.ball.y = GOAL_Y - 88;
+    match.ball.z = 0; match.ball.vx = 300; match.ball.vy = 40; match.ball.vz = 0;
+    match.ball.lastTouch = 0;
+    match.events.push({ kind: 'goal', text: 'Saigon Stars score — 1-0.', at: 83 });
+    return true;
+  }
+
+  if (name === 'goal') {
+    // The moment after a goal: ball in the right-hand net, GOAL! banner,
+    // confetti falling and the crowd on its feet.
+    match.phase = PHASE.GOAL;
+    match.phaseTime = 3.2;
+    match.score = [2, 1];
+    match.clock = 47;
+    match.goalScorer = 0;
+    match.goalMessage = 'SAIGON STARS SCORE!';
+    match.crowdExcite = 1;
+    const cx = PITCH.x + PITCH.w / 2;
+    place(match, 0, 3, PITCH.x + PITCH.w - 130, GOAL_Y - 70);
+    place(match, 0, 4, PITCH.x + PITCH.w - 220, GOAL_Y + 60);
+    place(match, 0, 1, cx + 200, GOAL_Y - 120);
+    place(match, 0, 2, cx + 140, GOAL_Y + 140);
+    place(match, 1, 0, PITCH.x + PITCH.w - 70, GOAL_Y + 30);
+    place(match, 1, 3, PITCH.x + PITCH.w - 300, GOAL_Y - 40);
+    match.ball.x = PITCH.x + PITCH.w + 18; match.ball.y = GOAL_Y - 18;
+    match.ball.z = 6; match.ball.vx = 0; match.ball.vy = 0; match.ball.vz = 0;
+    match.ball.lastTouch = 0;
+    match.events.push({ kind: 'goal', text: 'Saigon Stars score — 2-1.', at: 47 });
+    // A fixed confetti burst (deterministic: built from the match rng).
+    const rng = match.rng;
+    const colors = ['#ffd23f', '#d92626', '#1d5fd6', '#ffffff', '#7ee081', '#ff9f43'];
+    for (let i = 0; i < 160; i++) {
+      match.confetti.push({
+        x: 200 + rng() * 880, y: 40 + rng() * 420,
+        vx: (rng() - 0.5) * 40, vy: 0,
+        c: colors[Math.floor(rng() * colors.length)],
+        s: 5 + rng() * 7, rot: rng() * 6.28, vr: 0,
+      });
+    }
+    return true;
+  }
+
+  if (name === 'final') {
+    // Full time: Saigon win 3-2 and lift the Cup.
+    match.phase = PHASE.FULLTIME;
+    match.phaseTime = 0;
+    match.score = [3, 2];
+    match.clock = 0;
+    match.winner = 0;
+    match.crowdExcite = 1;
+    match.events.push({ kind: 'goal', text: 'Saigon Stars score — 3-2.', at: 0 });
+    match.events.push({ kind: 'fulltime', text: 'Full time! Saigon Stars win 3-2.', at: 0 });
+    const rng = match.rng;
+    const colors = ['#ffd23f', '#d92626', '#1d5fd6', '#ffffff', '#7ee081', '#ff9f43'];
+    for (let i = 0; i < 120; i++) {
+      match.confetti.push({
+        x: 200 + rng() * 880, y: 30 + rng() * 500,
+        vx: 0, vy: 0,
+        c: colors[Math.floor(rng() * colors.length)],
+        s: 5 + rng() * 7, rot: rng() * 6.28, vr: 0,
+      });
+    }
+    return true;
+  }
+
+  return false;
+}

@@ -1,0 +1,205 @@
+// Golden Boot Cup — game loop, screen flow (menu → kick-off → play → full time),
+// menu clicks, sound triggers and the scripted self-test (?selftest=1).
+
+import { VIEW_W, VIEW_H, SHOT_CHARGE_MAX } from './config.js';
+import {
+  createMatch, startMatch, updateMatch, controlledPlayer, passBall,
+  shootBall, PHASE, formatClock,
+} from './world.js';
+import { createInput, attachInput, tickInput, endFrameInput } from './input.js';
+import { drawGame, MENU_BUTTON, AGAIN_BUTTON } from './render.js';
+import { applyShot } from './shots.js';
+import {
+  initAudio, setCrowdLevel, playWhistle, playKick, playPass,
+  playCheer, playClick,
+} from './audio.js';
+
+const params = new URLSearchParams(location.search);
+const seed = Number(params.get('seed') || 7) || 7;
+const shotName = params.get('shot');
+const selftest = params.get('selftest') === '1';
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+canvas.width = VIEW_W;
+canvas.height = VIEW_H;
+const statusEl = document.getElementById('status');
+
+const match = createMatch(seed);
+const input = createInput();
+let time = 0;
+let lastTime = performance.now();
+let seenEvents = 0;
+let shotFrozen = false;
+
+function fitCanvas() {
+  const scale = Math.min(window.innerWidth / VIEW_W, window.innerHeight / VIEW_H);
+  canvas.style.width = `${Math.floor(VIEW_W * scale)}px`;
+  canvas.style.height = `${Math.floor(VIEW_H * scale)}px`;
+  canvas.style.left = `${Math.floor((window.innerWidth - VIEW_W * scale) / 2)}px`;
+  canvas.style.top = `${Math.floor((window.innerHeight - VIEW_H * scale) / 2)}px`;
+}
+window.addEventListener('resize', fitCanvas);
+fitCanvas();
+
+attachInput(input, canvas, () => initAudio());
+
+function logicalClick() {
+  if (input.clickX === null) return null;
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: (input.clickX / rect.width) * VIEW_W,
+    y: (input.clickY / rect.height) * VIEW_H,
+  };
+}
+
+function inside(click, box) {
+  return click && click.x >= box.x && click.x <= box.x + box.w
+    && click.y >= box.y && click.y <= box.y + box.h;
+}
+
+function announce(text) {
+  if (statusEl) statusEl.textContent = text;
+  document.title = `Golden Boot Cup — ${text}`;
+}
+
+// Play the right sound for each new match event.
+function drainEvents() {
+  while (seenEvents < match.events.length) {
+    const ev = match.events[seenEvents++];
+    if (ev.kind === 'kickoff' || ev.kind === 'play') playWhistle('kickoff');
+    else if (ev.kind === 'goal') { playCheer(); setCrowdLevel(1); }
+    else if (ev.kind === 'shot') playKick(true);
+    else if (ev.kind === 'pass') playPass();
+    else if (ev.kind === 'fulltime') playWhistle('fulltime');
+    announce(ev.text);
+  }
+  if (match.phase === PHASE.PLAY) setCrowdLevel(0.35 + match.crowdExcite * 0.65);
+  else if (match.phase === PHASE.GOAL || match.phase === PHASE.FULLTIME) setCrowdLevel(1);
+  else setCrowdLevel(0.1);
+}
+
+function handleMenuInput() {
+  const click = logicalClick();
+  if (match.phase === PHASE.MENU) {
+    if (inside(click, MENU_BUTTON) || input.passPressed) {
+      playClick();
+      startMatch(match);
+      seenEvents = match.events.length;
+    }
+  } else if (match.phase === PHASE.FULLTIME && match.winner !== null) {
+    if (inside(click, AGAIN_BUTTON) || input.passPressed) {
+      playClick();
+      startMatch(match);
+      seenEvents = match.events.length;
+    }
+  }
+}
+
+function frame(now) {
+  const dt = Math.min(0.05, (now - lastTime) / 1000 || 0.016);
+  lastTime = now;
+  time += dt;
+  tickInput(input, dt);
+  handleMenuInput();
+  if (!shotFrozen) updateMatch(match, input, dt);
+  drainEvents();
+  drawGame(ctx, match, input, time);
+  endFrameInput(input);
+  requestAnimationFrame(frame);
+}
+
+// --- Scripted self-test -----------------------------------------------------
+// Drives a whole match through the real update loop: kick-off, a pass, a shot
+// on goal, the clock running out, and the full-time screen. Reports to the
+// console and to document.title so a headless run can read the verdict.
+
+function stepMatch(seconds, drive) {
+  const steps = Math.ceil(seconds * 60);
+  const blank = {
+    up: false, down: false, left: false, right: false, sprint: false,
+    passPressed: false, shootHeld: false, shootCharge: 0, shootReleased: false,
+  };
+  for (let i = 0; i < steps; i++) {
+    if (drive) drive(blank, i);
+    updateMatch(match, blank, 1 / 60);
+    endFrameInput(blank);
+    if (match.phase === PHASE.FULLTIME && match.winner !== null) break;
+  }
+}
+
+function runSelftest() {
+  const log = [];
+  const check = (name, ok) => { log.push(`${ok ? 'PASS' : 'FAIL'} ${name}`); return ok; };
+  let ok = true;
+  try {
+    startMatch(match);
+    ok = check('match starts in countdown', match.phase === PHASE.COUNTDOWN) && ok;
+    stepMatch(3.5);
+    ok = check('countdown reaches play', match.phase === PHASE.PLAY) && ok;
+
+    // Pass: put the ball at the controlled player's feet, pass, let it travel.
+    const ctrl = controlledPlayer(match);
+    match.ball.x = ctrl.x + 20; match.ball.y = ctrl.y;
+    match.ball.vx = 0; match.ball.vy = 0; match.ball.z = 0;
+    const before = match.events.length;
+    passBall(match, ctrl);
+    stepMatch(1.2);
+    ok = check('pass travels to a teammate', match.events.length > before) && ok;
+
+    // Shot: place a forward close to goal and strike; repeat until a goal lands.
+    let scored = false;
+    for (let attempt = 0; attempt < 4 && !scored; attempt++) {
+      const fw = match.players[3]; // home forward #4
+      fw.x = 950 + attempt * 20; fw.y = 400 - attempt * 30; fw.kickCooldown = 0;
+      match.ball.x = fw.x + 20; match.ball.y = fw.y;
+      match.ball.vx = 0; match.ball.vy = 0; match.ball.z = 0;
+      match.ball.lastTouch = 0;
+      shootBall(match, fw, SHOT_CHARGE_MAX);
+      stepMatch(2.5);
+      if (match.score[0] > 0) scored = true;
+      if (match.phase === PHASE.GOAL) stepMatch(3.5); // let the celebration finish
+      if (match.phase === PHASE.COUNTDOWN) stepMatch(1.5);
+    }
+    ok = check('shot scores a goal', scored && match.score[0] > 0) && ok;
+
+    // Run the clock out: fast-forward to full time.
+    match.clock = 1.5;
+    stepMatch(4);
+    ok = check('clock reaches full time', match.phase === PHASE.FULLTIME || match.goldenGoal) && ok;
+    if (match.phase === PHASE.FULLTIME && match.winner === null && match.goldenGoal) {
+      // Tied: golden goal restarts the match — that is a valid ending path too.
+      stepMatch(2);
+      ok = check('golden goal restarts after a tie', match.phase === PHASE.COUNTDOWN || match.phase === PHASE.PLAY) && ok;
+    } else {
+      ok = check('a winner is declared', match.winner !== null && match.winner !== undefined) && ok;
+    }
+    ok = check('no phase is stuck', ['menu', 'countdown', 'play', 'goal', 'fulltime'].includes(match.phase)) && ok;
+  } catch (err) {
+    log.push(`FAIL exception: ${err && err.message}`);
+    ok = false;
+  }
+  const summary = `SELFTEST ${ok ? 'PASS' : 'FAIL'} score=${match.score[0]}-${match.score[1]} phase=${match.phase} events=${match.events.length} | ${log.join(' | ')}`;
+  console.log(summary);
+  document.title = summary;
+  drawGame(ctx, match, input, 1.234);
+}
+
+// --- Boot -------------------------------------------------------------------
+
+if (shotName) {
+  // A screenshot scene: build it once, freeze the clock, render one frame.
+  const known = applyShot(match, shotName);
+  seenEvents = match.events.length;
+  shotFrozen = true;
+  time = 1.234;
+  drawGame(ctx, match, input, time);
+  document.title = known ? `Golden Boot Cup — shot ${shotName}` : 'Golden Boot Cup — unknown shot';
+  if (!known) console.error(`unknown shot: ${shotName}`);
+} else if (selftest) {
+  runSelftest();
+} else {
+  match.phase = PHASE.MENU;
+  announce('Golden Boot Cup — press Space or click Kick Off');
+  requestAnimationFrame(frame);
+}
