@@ -1,8 +1,8 @@
 # soccer-game
 
-[![make.fun](https://img.shields.io/badge/make.fun-bounty-FFD23F)](https://make.fun/bounty/best-soccer-game-20261207-1600)
-[![competition](https://img.shields.io/badge/competition-best--soccer--game--20261207--1600-1D5FD6)](https://make.fun/bounty/best-soccer-game-20261207-1600)
-[![owner](https://img.shields.io/badge/owner-CoffeeTea--VN-2F9E44)](https://github.com/CoffeeTea-VN/soccer-game)
+[![make.fun · best-soccer-game-20261207-1600](https://make.fun/badge/best-soccer-game-20261207-1600.svg)](https://make.fun/bounty/best-soccer-game-20261207-1600?utm_source=github&utm_medium=readme&utm_campaign=best-soccer-game-20261207-1600)
+[![rank](https://make.fun/badge/best-soccer-game-20261207-1600/CoffeeTea-VN/soccer-game/rank.svg)](https://make.fun/bounty/best-soccer-game-20261207-1600/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-soccer-game-20261207-1600)
+[![reward](https://make.fun/badge/best-soccer-game-20261207-1600/CoffeeTea-VN/soccer-game/reward.svg)](https://make.fun/bounty/best-soccer-game-20261207-1600?utm_source=github&utm_medium=readme&utm_campaign=best-soccer-game-20261207-1600)
 
 **Golden Boot Cup** is a fast, original 5v5 arcade soccer game, played top-down
 in the browser. Saigon Stars (red) take on Hanoi Hawks (blue) in a 3-minute
