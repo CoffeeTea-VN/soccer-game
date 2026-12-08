@@ -1,17 +1,17 @@
 // Golden Boot Cup — game loop, screen flow (menu → kick-off → play → full time),
 // menu clicks, sound triggers and the scripted self-test (?selftest=1).
 
-import { VIEW_W, VIEW_H, SHOT_CHARGE_MAX } from './config.js';
+import { VIEW_W, VIEW_H, SHOT_CHARGE_MAX, PITCH, GOAL_Y } from './config.js';
 import {
   createMatch, startMatch, updateMatch, controlledPlayer, passBall,
-  shootBall, bestPassTarget, PHASE, formatClock,
+  shootBall, bestPassTarget, PHASE, formatClock, manOfTheMatch,
 } from './world.js';
 import { createInput, attachInput, tickInput, endFrameInput } from './input.js';
 import { drawGame, MENU_BUTTON, AGAIN_BUTTON, DIFF_BUTTONS } from './render.js';
 import { applyShot } from './shots.js';
 import {
   initAudio, setCrowdLevel, playWhistle, playKick, playPass,
-  playCheer, playClick,
+  playCheer, playClick, playBounce, playSave,
 } from './audio.js';
 
 const params = new URLSearchParams(location.search);
@@ -71,11 +71,14 @@ function drainEvents() {
     else if (ev.kind === 'goal') { playCheer(); setCrowdLevel(1); }
     else if (ev.kind === 'shot') playKick(true);
     else if (ev.kind === 'pass') playPass();
+    else if (ev.kind === 'post') playBounce();
+    else if (ev.kind === 'save') playSave();
+    else if (ev.kind === 'shootout') playWhistle();
     else if (ev.kind === 'fulltime') playWhistle('fulltime');
     announce(ev.text);
   }
   if (match.phase === PHASE.PLAY) setCrowdLevel(0.35 + match.crowdExcite * 0.65);
-  else if (match.phase === PHASE.GOAL || match.phase === PHASE.FULLTIME) setCrowdLevel(1);
+  else if (match.phase === PHASE.GOAL || match.phase === PHASE.FULLTIME || match.phase === PHASE.SHOOTOUT) setCrowdLevel(1);
   else setCrowdLevel(0.1);
 }
 
@@ -186,33 +189,75 @@ function runSelftest() {
     }
     ok = check('shot scores a goal', scored && match.score[0] > 0) && ok;
 
-    // Run the clock out: fast-forward until the whistle, however many
-    // goal celebrations get in the way.
+    // Through ball: hold C (sprint) while passing and the ball is lofted
+    // into space ahead of the receiver, not at their feet.
+    const ctrl2 = controlledPlayer(match);
+    match.ball.x = ctrl2.x + 20; match.ball.y = ctrl2.y;
+    match.ball.vx = 0; match.ball.vy = 0; match.ball.z = 0;
+    const passBefore = match.events.length;
+    passBall(match, ctrl2, true);
+    ok = check('through ball is lofted into space',
+      match.events.length > passBefore
+      && match.events[match.events.length - 1].text.includes('through ball')
+      && match.ball.vz > 150) && ok;
+    stepMatch(1.0);
+
+    // Stats: the shots and passes above were counted, and the scorer leads
+    // the Man of the Match race.
+    ok = check('stats count shots and passes',
+      match.stats.shots[0] > 0 && match.stats.passes[0] > 0) && ok;
+    ok = check('man of the match names the scorer',
+      manOfTheMatch(match) !== null && manOfTheMatch(match).name === 'Quang') && ok;
+
+    // Regression 1 (v2 bug): the ball goes out behind the LEFT line off an
+    // away touch — the goal kick must go to Saigon, who defend that goal.
+    match.ball.x = PITCH.x - 10; match.ball.y = GOAL_Y + 200;
+    match.ball.z = 0; match.ball.vx = -300; match.ball.vy = 0; match.ball.vz = 0;
+    match.ball.lastTouch = 1;
+    stepMatch(1.0);
+    ok = check('goal kick goes to the defending team',
+      match.events[match.events.length - 1].text === 'Goal kick to SAIGON STARS.') && ok;
+
+    // Regression 2 (v2 bug): a shot over the bar, inside the mouth, used to
+    // drop below the bar behind the line and count as a phantom goal.
+    const scoreBefore = match.score[0] + match.score[1];
+    match.ball.x = PITCH.x + 40; match.ball.y = GOAL_Y;
+    match.ball.z = 150; match.ball.vx = -900; match.ball.vy = 0; match.ball.vz = 0;
+    match.ball.lastTouch = 0;
+    stepMatch(2.0);
+    ok = check('over-the-bar shot is a goal kick, not a goal',
+      match.score[0] + match.score[1] === scoreBefore
+      && match.events.some((e) => e.kind === 'restart' && e.text.includes('Goal kick'))) && ok;
+
+    // Run the clock out on a tied match: park the ball at the centre and
+    // keep everyone from kicking, so nothing can change the 1-1 scoreline.
+    match.score = [1, 1];
+    match.ball.x = PITCH.x + PITCH.w / 2; match.ball.y = GOAL_Y;
+    match.ball.z = 0; match.ball.vx = 0; match.ball.vy = 0; match.ball.vz = 0;
+    for (const p of match.players) p.kickCooldown = 5;
     match.clock = 1.5;
-    for (let i = 0; i < 12 && match.phase !== PHASE.FULLTIME && !match.goldenGoal; i++) stepMatch(1);
-    ok = check('clock reaches full time', match.phase === PHASE.FULLTIME || match.goldenGoal) && ok;
-    if (match.goldenGoal) {
-      // Tied: the full-time screen shows for 3s, then Golden Goal restarts.
-      ok = check('golden goal restarts after a tie', match.phase === PHASE.COUNTDOWN || match.phase === PHASE.PLAY) && ok;
-      // A golden-goal strike ends the match with a winner.
-      let decided = false;
-      for (let attempt = 0; attempt < 3 && !decided; attempt++) {
-        const fw = match.players[3];
-        fw.x = 950 + attempt * 20; fw.y = 400 - attempt * 30; fw.kickCooldown = 0;
-        match.ball.x = fw.x + 20; match.ball.y = fw.y;
-        match.ball.vx = 0; match.ball.vy = 0; match.ball.z = 0;
-        match.ball.lastTouch = 0;
-        shootBall(match, fw, SHOT_CHARGE_MAX);
-        stepMatch(3);
-        if (match.phase === PHASE.FULLTIME && match.winner !== null) decided = true;
-        if (match.phase === PHASE.GOAL) stepMatch(3.5);
-        if (match.phase === PHASE.COUNTDOWN) stepMatch(1.5);
+    for (let i = 0; i < 12 && match.phase !== PHASE.FULLTIME; i++) stepMatch(1);
+    ok = check('clock reaches full time', match.phase === PHASE.FULLTIME) && ok;
+    ok = check('tied full time shows the draw screen',
+      match.phase === PHASE.FULLTIME && match.winner === null) && ok;
+    stepMatch(3.5); // the draw screen gets its 3 seconds
+    ok = check('tie goes to a penalty shootout', match.phase === PHASE.SHOOTOUT) && ok;
+    // Drive the shootout to a decision: strike whenever it is our kick.
+    const driveShootout = (blank) => {
+      if (match.phase === PHASE.SHOOTOUT && match.shootout
+        && match.shootout.stage === 'aim' && match.shootout.turn === 0) {
+        blank.shootReleased = true;
       }
-      ok = check('golden goal decides a winner', decided) && ok;
-    } else {
-      ok = check('a winner is declared', match.winner !== null && match.winner !== undefined) && ok;
+    };
+    let decided = false;
+    for (let i = 0; i < 100 && !decided; i++) {
+      stepMatch(0.5, driveShootout);
+      if (match.phase === PHASE.FULLTIME && match.winner !== null) decided = true;
     }
-    ok = check('no phase is stuck', ['menu', 'countdown', 'play', 'goal', 'fulltime'].includes(match.phase)) && ok;
+    ok = check('shootout decides a winner', decided) && ok;
+    ok = check('shootout tally is recorded',
+      match.shootout && match.shootout.home.length + match.shootout.away.length >= 5) && ok;
+    ok = check('no phase is stuck', ['menu', 'countdown', 'play', 'goal', 'shootout', 'fulltime'].includes(match.phase)) && ok;
   } catch (err) {
     log.push(`FAIL exception: ${err && err.message}`);
     ok = false;

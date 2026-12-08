@@ -3,7 +3,7 @@
 // fixed seed and a frozen clock, so the same URL always renders the same frame.
 
 import { PITCH, GOAL_Y } from './config.js';
-import { PHASE, resetPositions } from './world.js';
+import { PHASE, resetPositions, startShootout } from './world.js';
 
 function place(match, team, idx, x, y) {
   const p = match.players[team * 5 + idx];
@@ -55,7 +55,7 @@ export function applyShot(match, name) {
     match.score = [2, 1];
     match.clock = 47;
     match.goalScorer = 0;
-    match.goalMessage = 'SAIGON STARS SCORE!';
+    match.goalMessage = '#4 Quang scores for SAIGON STARS!';
     match.crowdExcite = 1;
     const cx = PITCH.x + PITCH.w / 2;
     place(match, 0, 3, PITCH.x + PITCH.w - 130, GOAL_Y - 70);
@@ -82,6 +82,17 @@ export function applyShot(match, name) {
     return true;
   }
 
+  if (name === 'shootout') {
+    // A penalty shootout: 1-1 at full time, Saigon to take the first kick,
+    // aiming at the right-hand zone of the goal.
+    match.phase = PHASE.SHOOTOUT;
+    match.score = [1, 1];
+    match.clock = 0;
+    startShootout(match);
+    match.shootout.aim = 2;
+    return true;
+  }
+
   if (name === 'final') {
     // Full time: Saigon win 3-2 and lift the Cup.
     match.phase = PHASE.FULLTIME;
@@ -90,6 +101,13 @@ export function applyShot(match, name) {
     match.clock = 0;
     match.winner = 0;
     match.crowdExcite = 1;
+    // A real stat line for the full-time screen: shots, possession,
+    // passes, and Quang (home forward #4) as Man of the Match with 2 goals.
+    match.stats.shots = [9, 6];
+    match.stats.passes = [24, 18];
+    match.stats.poss = [96, 84];
+    match.stats.playerGoals = { 3: 2, 4: 1, 8: 1, 9: 1 };
+    match.stats.playerShots = { 3: 5, 4: 3, 8: 4, 9: 3, 2: 1 };
     match.events.push({ kind: 'goal', text: 'Saigon Stars score — 3-2.', at: 0 });
     match.events.push({ kind: 'fulltime', text: 'Full time! Saigon Stars win 3-2.', at: 0 });
     const rng = match.rng;

@@ -7,13 +7,20 @@ export const PITCH = { x: 90, y: 100, w: 1100, h: 600 };
 export const GOAL = { halfWidth: 62, depth: 30 }; // mouth half-width and net depth, in px
 export const GOAL_Y = PITCH.y + PITCH.h / 2;
 
-export const MATCH_SECONDS = 180; // a 3-minute match, then Golden Goal if tied
+export const MATCH_SECONDS = 180; // a 3-minute match, then a shootout if tied
 export const TEAM_HOME = 0; // Saigon Stars, red — attacks to the right
 export const TEAM_AWAY = 1; // Hanoi Hawks, blue — attacks to the left
 
 export const TEAMS = [
   { name: 'SAIGON STARS', short: 'SGN', kit: '#d92626', trim: '#ffffff', dark: '#7d1010' },
   { name: 'HANOI HAWKS', short: 'HAN', kit: '#1d5fd6', trim: '#ffffff', dark: '#0d2f73' },
+];
+
+// Shirt names, in formation order (GK, DF, DF, FW, FW) — the event log,
+// the goal banner and the Man of the Match line all use them.
+export const PLAYER_NAMES = [
+  ['Bao', 'Duc', 'Hai', 'Quang', 'Minh'],   // Saigon Stars
+  ['Tuan', 'Nam', 'Phuc', 'An', 'Viet'],     // Hanoi Hawks
 ];
 
 // Formation: [role, x fraction across the pitch, y fraction down it], home side.

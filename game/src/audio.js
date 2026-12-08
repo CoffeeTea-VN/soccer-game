@@ -110,3 +110,4 @@ export function playCheer() {
 
 export function playClick() { tone(880, 0.06, 'sine', 0.15); }
 export function playBounce() { tone(140, 0.06, 'sine', 0.12, 0, 70); }
+export function playSave() { tone(320, 0.28, 'sawtooth', 0.1, 0, 110); tone(520, 0.16, 'sine', 0.12, 0.1); }

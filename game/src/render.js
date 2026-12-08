@@ -3,10 +3,10 @@
 // Reads match state only; it never changes it.
 
 import {
-  VIEW_W, VIEW_H, PITCH, GOAL, GOAL_Y, TEAMS, PLAYER_RADIUS,
-  BALL_RADIUS, SHOT_CHARGE_MAX, DIFFICULTY, DIFFICULTY_ORDER,
+  VIEW_W, VIEW_H, PITCH, GOAL, GOAL_Y, TEAMS, TEAM_HOME, TEAM_AWAY,
+  PLAYER_RADIUS, BALL_RADIUS, SHOT_CHARGE_MAX, DIFFICULTY, DIFFICULTY_ORDER,
 } from './config.js';
-import { PHASE, formatClock, controlledPlayer, bestPassTarget } from './world.js';
+import { PHASE, formatClock, controlledPlayer, bestPassTarget, manOfTheMatch, shootoutScored, SHOOTOUT_ROUNDS } from './world.js';
 
 export const MENU_BUTTON = { x: VIEW_W / 2 - 150, y: 574, w: 300, h: 64 };
 export const AGAIN_BUTTON = { x: VIEW_W / 2 - 150, y: 640, w: 300, h: 64 };
@@ -28,9 +28,13 @@ function rr(ctx, x, y, w, h, r) {
 function drawCrowd(ctx, match, time) {
   for (const d of match.crowd) {
     const jump = match.crowdExcite > 0.2 ? Math.abs(Math.sin(time * 9 + d.ph)) * 7 * match.crowdExcite : 0;
+    // A travelling wave rolls along the stands while the crowd is excited.
+    const wave = match.crowdExcite > 0.2
+      ? Math.max(0, Math.sin((d.x / VIEW_W) * Math.PI * 4 - time * 5)) * 11 * match.crowdExcite
+      : 0;
     ctx.fillStyle = d.c;
     ctx.beginPath();
-    ctx.arc(d.x, d.y - jump, d.s, 0, 6.2832);
+    ctx.arc(d.x, d.y - jump - wave, d.s, 0, 6.2832);
     ctx.fill();
   }
 }
@@ -221,14 +225,18 @@ function drawScoreboard(ctx, match) {
   ctx.fillText('STARS', x + 178, y + 56);
   ctx.textAlign = 'left';
   ctx.fillText('HAWKS', x + w - 178, y + 56);
-  // Score in the middle, clock beneath it.
+  // Score in the middle, clock beneath it — or the shootout tally.
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 44px sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(`${match.score[0]}  –  ${match.score[1]}`, VIEW_W / 2, y + 30);
-  ctx.fillStyle = match.goldenGoal ? '#ff5a5a' : '#ffd23f';
+  ctx.fillStyle = '#ffd23f';
   ctx.font = 'bold 21px sans-serif';
-  ctx.fillText(match.goldenGoal ? `GOLDEN GOAL  ${formatClock(match)}` : formatClock(match), VIEW_W / 2, y + 62);
+  if (match.phase === PHASE.SHOOTOUT) {
+    ctx.fillText(`PENALTIES  ${shootoutScored(match, 0)} – ${shootoutScored(match, 1)}`, VIEW_W / 2, y + 62);
+  } else {
+    ctx.fillText(formatClock(match), VIEW_W / 2, y + 62);
+  }
 }
 
 function drawConfetti(ctx, match) {
@@ -371,8 +379,8 @@ function drawMenu(ctx, match, time) {
   ctx.restore();
   ctx.fillStyle = '#d7ffd7';
   ctx.font = '20px sans-serif';
-  ctx.fillText('Move: WASD / Arrows    •    Pass: Space    •    Shoot: hold Shift, release to strike    •    Sprint: C', VIEW_W / 2, 668);
-  ctx.fillText('First to lead at full time lifts the Cup. Tied at 90 seconds? Golden Goal decides it.', VIEW_W / 2, 700);
+  ctx.fillText('Move: WASD / Arrows    •    Pass: Space (hold C: through ball)    •    Shoot: hold Shift, release to strike    •    Sprint: C', VIEW_W / 2, 668);
+  ctx.fillText('First to lead at full time lifts the Cup. Tied at full time? A penalty shootout decides it.', VIEW_W / 2, 700);
   ctx.fillStyle = '#9fd6a8';
   ctx.font = '16px sans-serif';
   ctx.fillText('Click KICK OFF or press Space to start', VIEW_W / 2, 742);
@@ -388,30 +396,128 @@ function drawCountdown(ctx, match) {
   ctx.fillText(n > 0 ? String(n) : 'PLAY!', VIEW_W / 2, 380);
 }
 
+function drawShootout(ctx, match, input, time) {
+  const s = match.shootout;
+  if (!s) return;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  // Banner under the scoreboard.
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.fillRect(0, 100, VIEW_W, 58);
+  ctx.fillStyle = '#ffd23f';
+  ctx.font = 'bold 32px sans-serif';
+  const roundLabel = s.round <= SHOOTOUT_ROUNDS
+    ? `ROUND ${s.round} OF ${SHOOTOUT_ROUNDS}`
+    : `SUDDEN DEATH — ROUND ${s.round}`;
+  ctx.fillText(`PENALTY SHOOTOUT  •  ${roundLabel}`, VIEW_W / 2, 129);
+  // Kick tally: one row per team, a dot per kick taken.
+  const slots = Math.max(SHOOTOUT_ROUNDS, s.home.length, s.away.length);
+  const tally = (team, kicks, y) => {
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 20px sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(TEAMS[team].short, VIEW_W / 2 - 90, y);
+    ctx.textAlign = 'center';
+    for (let i = 0; i < slots; i++) {
+      const x = VIEW_W / 2 - 60 + i * 32;
+      const k = kicks[i];
+      if (k === 'goal') {
+        ctx.fillStyle = '#7ee081';
+        ctx.beginPath(); ctx.arc(x, y, 11, 0, 6.2832); ctx.fill();
+        ctx.fillStyle = '#0a2e16';
+        ctx.font = 'bold 14px sans-serif';
+        ctx.fillText('✓', x, y + 1);
+      } else if (k === 'saved' || k === 'miss') {
+        ctx.fillStyle = '#ff5a5a';
+        ctx.beginPath(); ctx.arc(x, y, 11, 0, 6.2832); ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 14px sans-serif';
+        ctx.fillText('✕', x, y + 1);
+      } else {
+        ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(x, y, 10, 0, 6.2832); ctx.stroke();
+      }
+    }
+    ctx.font = 'bold 20px sans-serif';
+  };
+  tally(TEAM_HOME, s.home, 178);
+  tally(TEAM_AWAY, s.away, 210);
+  // Aim zones across the goal mouth the shooter is attacking.
+  if (s.stage === 'aim' && s.turn === TEAM_HOME) {
+    const gx = PITCH.x + PITCH.w;
+    for (let z = 0; z < 3; z++) {
+      const zy = GOAL_Y + (z - 1) * 46;
+      const selected = s.aim === z;
+      ctx.fillStyle = selected ? 'rgba(255,210,63,0.35)' : 'rgba(255,255,255,0.12)';
+      ctx.strokeStyle = selected ? '#ffd23f' : 'rgba(255,255,255,0.7)';
+      ctx.lineWidth = selected ? 3 : 2;
+      ctx.beginPath(); ctx.arc(gx - 8, zy, 18, 0, 6.2832); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = selected ? '#ffd23f' : '#ffffff';
+      ctx.font = 'bold 15px sans-serif';
+      ctx.fillText(z === 0 ? 'L' : z === 1 ? 'C' : 'R', gx - 8, zy + 1);
+    }
+  }
+  // Result banner or the current kicker's line.
+  if (s.stage === 'result') {
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    ctx.fillRect(0, 300, VIEW_W, 110);
+    ctx.fillStyle = s.result === 'goal' ? '#ffd23f' : s.result === 'saved' ? '#4fc3f7' : '#ff5a5a';
+    ctx.font = 'bold 56px sans-serif';
+    ctx.fillText(s.message, VIEW_W / 2, 355);
+  } else {
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 24px sans-serif';
+    ctx.fillText(s.message, VIEW_W / 2, 760);
+    if (s.turn === TEAM_HOME) {
+      ctx.fillStyle = '#ffd23f';
+      ctx.font = '20px sans-serif';
+      ctx.fillText('←  →  aim      •      Space / Shift to shoot', VIEW_W / 2, 786);
+    }
+  }
+}
+
 function drawFulltime(ctx, match, time) {
   ctx.fillStyle = 'rgba(4,20,9,0.78)';
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   if (match.winner !== null && match.winner !== undefined) {
-    drawTrophy(ctx, VIEW_W / 2, 240, 1.15 + Math.sin(time * 2) * 0.04);
+    drawTrophy(ctx, VIEW_W / 2, 208, 1.05 + Math.sin(time * 2) * 0.04);
     ctx.fillStyle = '#ffd23f';
-    ctx.font = 'bold 56px sans-serif';
-    ctx.fillText('CHAMPIONS!', VIEW_W / 2, 350);
+    ctx.font = 'bold 52px sans-serif';
+    ctx.fillText('CHAMPIONS!', VIEW_W / 2, 318);
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 34px sans-serif';
-    ctx.fillText(`${TEAMS[match.winner].name}  WIN  THE  GOLDEN BOOT CUP`, VIEW_W / 2, 408);
+    ctx.font = 'bold 32px sans-serif';
+    ctx.fillText(`${TEAMS[match.winner].name}  WIN  THE  GOLDEN BOOT CUP`, VIEW_W / 2, 372);
   } else {
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 56px sans-serif';
     ctx.fillText('FULL TIME', VIEW_W / 2, 300);
   }
   ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 64px sans-serif';
-  ctx.fillText(`SAIGON  ${match.score[0]}  –  ${match.score[1]}  HANOI`, VIEW_W / 2, 500);
+  ctx.font = 'bold 58px sans-serif';
+  ctx.fillText(`SAIGON  ${match.score[0]}  –  ${match.score[1]}  HANOI`, VIEW_W / 2, 442);
+  // Match stats: shots, possession and passes, then Man of the Match.
+  const st = match.stats;
+  const possTotal = st.poss[0] + st.poss[1];
+  const possHome = possTotal > 0 ? Math.round((st.poss[0] / possTotal) * 100) : 50;
+  const rows = [
+    `SHOTS  ${st.shots[0]} – ${st.shots[1]}`,
+    `POSSESSION  ${possHome}% – ${100 - possHome}%`,
+    `PASSES  ${st.passes[0]} – ${st.passes[1]}`,
+  ];
+  if (match.shootout) {
+    rows.push(`PENALTIES  ${shootoutScored(match, 0)} – ${shootoutScored(match, 1)}`);
+  }
   ctx.fillStyle = '#d7ffd7';
   ctx.font = '22px sans-serif';
-  const last = match.events.filter((e) => e.kind === 'goal').slice(-3);
-  last.forEach((e, i) => ctx.fillText(e.text, VIEW_W / 2, 552 + i * 28));
+  rows.forEach((row, i) => ctx.fillText(row, VIEW_W / 2, 492 + i * 28));
+  const motm = manOfTheMatch(match);
+  if (motm) {
+    const goals = st.playerGoals[motm.id] || 0;
+    ctx.fillStyle = '#ffd23f';
+    ctx.font = 'bold 24px sans-serif';
+    ctx.fillText(`★  MAN OF THE MATCH: #${motm.number} ${motm.name} (${TEAMS[motm.team].short}) — ${goals} goal${goals === 1 ? '' : 's'}`, VIEW_W / 2, 492 + rows.length * 28 + 6);
+  }
   // Play-again button.
   ctx.fillStyle = '#ffd23f';
   rr(ctx, AGAIN_BUTTON.x, AGAIN_BUTTON.y, AGAIN_BUTTON.w, AGAIN_BUTTON.h, 14);
@@ -430,7 +536,7 @@ function drawHints(ctx, match, input) {
   ctx.fillStyle = 'rgba(255,255,255,0.85)';
   const ctrl = controlledPlayer(match);
   const hint = ctrl
-    ? `You: #${ctrl.number}  •  ${DIFFICULTY[match.difficulty].label}  •  Space pass   •   Shift shoot   •   C sprint`
+    ? `You: #${ctrl.number} ${ctrl.name}  •  ${DIFFICULTY[match.difficulty].label}  •  Space pass (C+Space through ball)   •   Shift shoot   •   C sprint`
     : '';
   ctx.fillText(hint, 24, VIEW_H - 22);
   // Shot-charge meter while winding up.
@@ -477,6 +583,7 @@ export function drawGame(ctx, match, input, time) {
   if (match.phase === PHASE.MENU) drawMenu(ctx, match, time);
   else if (match.phase === PHASE.COUNTDOWN) drawCountdown(ctx, match);
   else if (match.phase === PHASE.GOAL) drawGoalBanner(ctx, match);
+  else if (match.phase === PHASE.SHOOTOUT) drawShootout(ctx, match, input, time);
   else if (match.phase === PHASE.FULLTIME) drawFulltime(ctx, match, time);
   if (match.phase === PHASE.PLAY || match.phase === PHASE.COUNTDOWN) drawHints(ctx, match, input);
 }
