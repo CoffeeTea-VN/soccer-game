@@ -250,6 +250,25 @@ function drawConfetti(ctx, match) {
   }
 }
 
+function drawRestartBanner(ctx, match) {
+  // The big "Corner / Goal kick / Throw-in" label under the scoreboard,
+  // so a restart reads at a glance instead of only in the small event log.
+  const b = match.restartBanner;
+  if (!b) return;
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, b.t / 0.5);
+  ctx.font = 'bold 24px sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const w = ctx.measureText(b.text).width + 56;
+  ctx.fillStyle = 'rgba(6,24,12,0.92)';
+  rr(ctx, VIEW_W / 2 - w / 2, 100, w, 44, 12); ctx.fill();
+  ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 2;
+  rr(ctx, VIEW_W / 2 - w / 2, 100, w, 44, 12); ctx.stroke();
+  ctx.fillStyle = '#ffd23f';
+  ctx.fillText(b.text, VIEW_W / 2, 123);
+  ctx.restore();
+}
+
 function drawGoalBanner(ctx, match) {
   ctx.save();
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
@@ -471,7 +490,11 @@ function drawShootout(ctx, match, input, time) {
     if (s.turn === TEAM_HOME) {
       ctx.fillStyle = '#ffd23f';
       ctx.font = '20px sans-serif';
-      ctx.fillText('←  →  aim      •      Space / Shift to shoot', VIEW_W / 2, 786);
+      // In the last 5 seconds of the aim timer, say the kick fires itself.
+      const auto = s.stage === 'aim' && s.stageTime <= 5
+        ? `  •  auto-kick in ${Math.max(0, Math.ceil(s.stageTime))}s`
+        : '';
+      ctx.fillText(`←  →  aim      •      Space / Shift to shoot${auto}`, VIEW_W / 2, 786);
     }
   }
 }
@@ -518,16 +541,24 @@ function drawFulltime(ctx, match, time) {
     ctx.font = 'bold 24px sans-serif';
     ctx.fillText(`★  MAN OF THE MATCH: #${motm.number} ${motm.name} (${TEAMS[motm.team].short}) — ${goals} goal${goals === 1 ? '' : 's'}`, VIEW_W / 2, 492 + rows.length * 28 + 6);
   }
-  // Play-again button.
-  ctx.fillStyle = '#ffd23f';
-  rr(ctx, AGAIN_BUTTON.x, AGAIN_BUTTON.y, AGAIN_BUTTON.w, AGAIN_BUTTON.h, 14);
-  ctx.fill();
-  ctx.fillStyle = '#1a1a1a';
-  ctx.font = 'bold 28px sans-serif';
-  ctx.fillText('↻  PLAY AGAIN', VIEW_W / 2, AGAIN_BUTTON.y + AGAIN_BUTTON.h / 2 + 1);
-  ctx.fillStyle = '#9fd6a8';
-  ctx.font = '16px sans-serif';
-  ctx.fillText('Click PLAY AGAIN or press Space', VIEW_W / 2, 730);
+  // Play-again button — only when the Cup has a winner. On the tied
+  // full-time screen the button used to sit there dead for 3 seconds
+  // (the shootout was already coming); show that instead.
+  if (match.winner !== null && match.winner !== undefined) {
+    ctx.fillStyle = '#ffd23f';
+    rr(ctx, AGAIN_BUTTON.x, AGAIN_BUTTON.y, AGAIN_BUTTON.w, AGAIN_BUTTON.h, 14);
+    ctx.fill();
+    ctx.fillStyle = '#1a1a1a';
+    ctx.font = 'bold 28px sans-serif';
+    ctx.fillText('↻  PLAY AGAIN', VIEW_W / 2, AGAIN_BUTTON.y + AGAIN_BUTTON.h / 2 + 1);
+    ctx.fillStyle = '#9fd6a8';
+    ctx.font = '16px sans-serif';
+    ctx.fillText('Click PLAY AGAIN or press Space', VIEW_W / 2, 730);
+  } else {
+    ctx.fillStyle = '#ffd23f';
+    ctx.font = 'bold 24px sans-serif';
+    ctx.fillText('PENALTY SHOOTOUT COMING UP…', VIEW_W / 2, AGAIN_BUTTON.y + AGAIN_BUTTON.h / 2);
+  }
 }
 
 function drawHints(ctx, match, input) {
@@ -580,6 +611,7 @@ export function drawGame(ctx, match, input, time) {
   ctx.restore();
 
   drawScoreboard(ctx, match);
+  if (match.phase === PHASE.PLAY) drawRestartBanner(ctx, match);
   if (match.phase === PHASE.MENU) drawMenu(ctx, match, time);
   else if (match.phase === PHASE.COUNTDOWN) drawCountdown(ctx, match);
   else if (match.phase === PHASE.GOAL) drawGoalBanner(ctx, match);

@@ -173,6 +173,37 @@ function runSelftest() {
     stepMatch(1.2);
     ok = check('pass travels to a teammate', match.events.length > before) && ok;
 
+    // Regression 7 (v3 bug): a pass or shot issued during LIVE play used
+    // to die on the kick frame — the dribble glue snapped the ball back to
+    // the kicker's feet, so no live pass ever flew and no live shot ever
+    // reached the goal. Both must fly now.
+    const liveCtrl = controlledPlayer(match);
+    liveCtrl.kickCooldown = 0;
+    match.ball.x = liveCtrl.x + 20; match.ball.y = liveCtrl.y;
+    match.ball.vx = 0; match.ball.vy = 0; match.ball.z = 0;
+    const liveStart = { x: match.ball.x, y: match.ball.y };
+    const livePass = {
+      up: false, down: false, left: false, right: false, sprint: false,
+      passPressed: true, shootHeld: false, shootCharge: 0, shootReleased: false,
+    };
+    updateMatch(match, livePass, 1 / 60);
+    const livePassSpeed = Math.hypot(match.ball.vx, match.ball.vy);
+    ok = check('live pass leaves the passer’s feet', livePassSpeed > 250 && match.ball.z > 0) && ok;
+    stepMatch(0.8);
+    ok = check('live pass travels toward the receiver',
+      Math.hypot(match.ball.x - liveStart.x, match.ball.y - liveStart.y) > 80) && ok;
+    const shooter = match.players[3]; // Quang, as in the shot loop below
+    shooter.x = 950; shooter.y = GOAL_Y; shooter.kickCooldown = 0;
+    match.ball.x = shooter.x + 20; match.ball.y = shooter.y;
+    match.ball.vx = 0; match.ball.vy = 0; match.ball.z = 0;
+    const liveShot = {
+      up: false, down: false, left: false, right: false, sprint: false,
+      passPressed: false, shootHeld: false, shootCharge: SHOT_CHARGE_MAX, shootReleased: true,
+    };
+    updateMatch(match, liveShot, 1 / 60);
+    const liveShotSpeed = Math.hypot(match.ball.vx, match.ball.vy);
+    ok = check('live shot flies at the goal', liveShotSpeed > 500) && ok;
+
     // Shot: place a forward close to goal and strike; repeat until a goal lands.
     let scored = false;
     for (let attempt = 0; attempt < 4 && !scored; attempt++) {
@@ -209,6 +240,16 @@ function runSelftest() {
     ok = check('man of the match names the scorer',
       manOfTheMatch(match) !== null && manOfTheMatch(match).name === 'Quang') && ok;
 
+    // Regression 3 (v3 bug): confetti from the goal above used to freeze
+    // mid-air once play resumed — it must keep falling while the match runs.
+    const confettiY0 = match.confetti.reduce((s, c) => s + c.y, 0);
+    const confettiN0 = match.confetti.length;
+    stepMatch(1.0);
+    ok = check('confetti keeps falling during play',
+      confettiN0 > 0
+      && (match.confetti.reduce((s, c) => s + c.y, 0) > confettiY0
+        || match.confetti.length < confettiN0)) && ok;
+
     // Regression 1 (v2 bug): the ball goes out behind the LEFT line off an
     // away touch — the goal kick must go to Saigon, who defend that goal.
     match.ball.x = PITCH.x - 10; match.ball.y = GOAL_Y + 200;
@@ -229,6 +270,26 @@ function runSelftest() {
       match.score[0] + match.score[1] === scoreBefore
       && match.events.some((e) => e.kind === 'restart' && e.text.includes('Goal kick'))) && ok;
 
+    // Regression 4 (v3 bug): a still ball behind the goal line, outside the
+    // mouth, used to stay in play in the strip between the line and the
+    // back of the net. It is out at once now — a corner off the home touch.
+    match.ball.x = PITCH.x - 20; match.ball.y = GOAL_Y + 200;
+    match.ball.z = 0; match.ball.vx = 0; match.ball.vy = 0; match.ball.vz = 0;
+    match.ball.lastTouch = 0;
+    stepMatch(0.1);
+    ok = check('ball at rest behind the goal line is out at once',
+      match.events[match.events.length - 1].text === 'Corner to HANOI HAWKS.') && ok;
+
+    // Regression 5 (v3 bug): a goalkeeper who trapped the ball used to
+    // stand on it forever. He holds it for a beat, then punts it upfield.
+    const awayGk = match.players[5];
+    match.ball.x = awayGk.x + 10; match.ball.y = awayGk.y;
+    match.ball.z = 0; match.ball.vx = 0; match.ball.vy = 0; match.ball.vz = 0;
+    match.ball.lastTouch = 1;
+    stepMatch(1.5);
+    ok = check('goalkeeper distributes a trapped ball',
+      match.events.some((e) => e.kind === 'pass' && e.text.includes('Tuan'))) && ok;
+
     // Run the clock out on a tied match: park the ball at the centre and
     // keep everyone from kicking, so nothing can change the 1-1 scoreline.
     match.score = [1, 1];
@@ -242,6 +303,12 @@ function runSelftest() {
       match.phase === PHASE.FULLTIME && match.winner === null) && ok;
     stepMatch(3.5); // the draw screen gets its 3 seconds
     ok = check('tie goes to a penalty shootout', match.phase === PHASE.SHOOTOUT) && ok;
+    // Regression 6 (v3 bug): a shootout kick that is never taken used to
+    // wait forever once its 30s aim timer ran out — it is taken for the
+    // player now, with the aim as it stands.
+    stepMatch(31);
+    ok = check('shootout auto-kicks after the aim timer',
+      match.shootout && match.shootout.home.length >= 1) && ok;
     // Drive the shootout to a decision: strike whenever it is our kick.
     const driveShootout = (blank) => {
       if (match.phase === PHASE.SHOOTOUT && match.shootout

@@ -93,6 +93,25 @@ export function applyShot(match, name) {
     return true;
   }
 
+  if (name === 'draw') {
+    // Full time, tied 1-1: the draw screen shown for 3 seconds before the
+    // shootout (no PLAY AGAIN button here — the shootout is coming).
+    match.phase = PHASE.FULLTIME;
+    match.phaseTime = 3;
+    match.score = [1, 1];
+    match.clock = 0;
+    match.winner = null;
+    match.crowdExcite = 0.6;
+    match.stats.shots = [7, 8];
+    match.stats.passes = [21, 19];
+    match.stats.poss = [88, 92];
+    match.stats.playerGoals = { 3: 1, 8: 1 };
+    match.stats.playerShots = { 3: 4, 8: 5, 4: 2 };
+    match.events.push({ kind: 'goal', text: 'Saigon Stars score — 1-1.', at: 0 });
+    match.events.push({ kind: 'fulltime', text: 'Full time, 1-1 — a penalty shootout decides the Cup!', at: 0 });
+    return true;
+  }
+
   if (name === 'final') {
     // Full time: Saigon win 3-2 and lift the Cup.
     match.phase = PHASE.FULLTIME;

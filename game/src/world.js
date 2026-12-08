@@ -33,6 +33,7 @@ export function createMatch(seed = 7) {
         homeX: x, homeY: PITCH.y + fy * PITCH.h,
         x, y: PITCH.y + fy * PITCH.h, vx: 0, vy: 0, stamina: 100, sprinting: false,
         kickCooldown: 0, decideIn: 0, // countdown to the AI's next shoot/pass decision
+        holdT: 0, // how long a goalkeeper has held the ball (he clears it, see goalkeeperAI)
       });
     });
   }
@@ -50,6 +51,7 @@ export function createMatch(seed = 7) {
     shake: 0,
     confetti: [],
     crowdExcite: 0,
+    restartBanner: null, // {text, t} — the big "Corner / Goal kick / Throw-in" label, shown briefly
     events: [], // {kind, text, at} — the match log the HUD and selftest read
     crowd: buildCrowd(rng),
     winner: null,
@@ -103,6 +105,7 @@ export function startMatch(match) {
   match.goalScorer = null;
   match.confetti = [];
   match.crowdExcite = 0;
+  match.restartBanner = null;
   match.stats = {
     shots: [0, 0], passes: [0, 0], poss: [0, 0],
     playerShots: {}, playerGoals: {},
@@ -254,10 +257,24 @@ export function shootBall(match, from, charge) {
 
 // --- AI --------------------------------------------------------------------
 
-function goalkeeperAI(match, gk, dt) {
+function goalkeeperAI(match, gk, dt, owner) {
   const b = match.ball;
   const gx = ownGoalX(gk.team);
   const dir = gk.team === TEAM_HOME ? 1 : -1;
+  // A keeper who traps the ball must distribute it: hold it for a beat,
+  // then punt it long upfield. Without this the keeper used to stand on
+  // the ball forever while the user (the designated presser) was elsewhere.
+  if (owner === gk) {
+    gk.holdT = (gk.holdT || 0) + dt;
+    if (gk.holdT > 0.7) {
+      gk.holdT = 0;
+      passBall(match, gk, true);
+      return;
+    }
+    gk.vx *= 0.8; gk.vy *= 0.8;
+    return;
+  }
+  gk.holdT = 0;
   // On higher difficulties the away keeper reads shots sooner and dives
   // further; the home keeper always plays at Pro level.
   const diff = gk.team === TEAM_AWAY ? DIFFICULTY[match.difficulty] : DIFFICULTY.pro;
@@ -390,6 +407,7 @@ function restartAfterOut(match, kind, team) {
   }
   const label = kind === 'corner' ? 'Corner' : kind === 'goalkick' ? 'Goal kick' : 'Throw-in';
   logEvent(match, 'restart', `${label} to ${TEAMS[team].name}.`);
+  match.restartBanner = { text: `${label} — ${TEAMS[team].name}`, t: 1.6 };
 }
 
 function checkBallOut(match) {
@@ -414,7 +432,10 @@ function checkBallOut(match) {
   }
   // Out of play behind a goal line, outside the mouth: a corner when the
   // defending team touched it last, else a goal kick to the defending team.
-  if (b.x < leftGoal - GOAL.depth - 6 || b.x > rightGoal + GOAL.depth + 6) {
+  // Any crossing of the line counts at once — the old code waited until the
+  // ball had travelled the net depth past the line, so a slow ball could
+  // come to rest behind the line and stay in play there.
+  if (b.x < leftGoal || b.x > rightGoal) {
     if (!inMouth) {
       const crossedLeft = b.x < leftGoal;
       const last = b.lastTouch;
@@ -607,12 +628,15 @@ function updateShootout(match, input, dt) {
   match.crowdExcite = Math.max(0.6, match.crowdExcite - dt * 0.1);
   if (s.stage === 'aim') {
     if (s.turn === TEAM_HOME) {
-      // Aim with the arrow keys; strike with Space or Shift.
+      // Aim with the arrow keys; strike with Space or Shift. If the player
+      // walks away, the kick is taken for them when the timer runs out —
+      // the shootout used to wait here forever.
       if (s.aimCooldown <= 0) {
         if (input.left && s.aim > 0) { s.aim--; s.aimCooldown = 0.18; }
         else if (input.right && s.aim < 2) { s.aim++; s.aimCooldown = 0.18; }
       }
       if (input.shootReleased || input.passPressed) takeShootoutKick(match);
+      else if (s.stageTime <= 0) takeShootoutKick(match);
     } else if (s.stageTime <= 0) {
       takeShootoutKick(match);
     }
@@ -627,13 +651,19 @@ export function updateMatch(match, input, dt) {
   match.phaseTime = Math.max(0, match.phaseTime - dt);
   match.shake = Math.max(0, match.shake - dt * 22);
   match.crowdExcite = Math.max(0, match.crowdExcite - dt * 0.25);
+  // Confetti and the restart banner keep falling/fading in every phase:
+  // they used to freeze mid-air as soon as play resumed after a goal.
+  updateConfetti(match, dt);
+  if (match.restartBanner) {
+    match.restartBanner.t -= dt;
+    if (match.restartBanner.t <= 0) match.restartBanner = null;
+  }
 
   if (match.phase === PHASE.COUNTDOWN) {
     if (match.phaseTime <= 0) { match.phase = PHASE.PLAY; logEvent(match, 'play', 'We are underway!'); }
     return;
   }
   if (match.phase === PHASE.GOAL) {
-    updateConfetti(match, dt);
     if (match.phaseTime <= 0) {
       resetPositions(match, 1 - match.goalScorer);
       match.phase = PHASE.COUNTDOWN;
@@ -642,7 +672,6 @@ export function updateMatch(match, input, dt) {
     return;
   }
   if (match.phase === PHASE.FULLTIME) {
-    updateConfetti(match, dt);
     // A tied full-time match goes to a penalty shootout once its screen
     // has had its 3 seconds, instead of ending.
     if (match.winner === null && match.phaseTime <= 0) startShootout(match);
@@ -650,7 +679,6 @@ export function updateMatch(match, input, dt) {
   }
   if (match.phase === PHASE.SHOOTOUT) {
     updateShootout(match, input, dt);
-    updateConfetti(match, dt);
     return;
   }
   if (match.phase !== PHASE.PLAY) return;
@@ -687,7 +715,7 @@ export function updateMatch(match, input, dt) {
   // --- Everyone else --------------------------------------------------------
   for (const p of match.players) {
     if (p === ctrl) continue;
-    if (p.role === 'GK') goalkeeperAI(match, p, dt);
+    if (p.role === 'GK') goalkeeperAI(match, p, dt, owner);
     else outfieldAI(match, p, dt, owner);
     p.stamina = Math.min(100, p.stamina + STAMINA_REGEN * 0.6 * dt);
   }
@@ -703,13 +731,20 @@ export function updateMatch(match, input, dt) {
 
   // --- Ball: dribble, friction, height, walls ------------------------------
   const b = match.ball;
-  if (owner && b.z <= 26) {
+  // Who has the ball NOW, after this frame's kicks: the `owner` above was
+  // read before anyone kicked, and a player who just passed or shot is on
+  // a kick cooldown, so they cannot re-trap it. Using the stale owner here
+  // used to glue every live pass and shot back to the kicker's feet — the
+  // ball never flew, shots never reached the goal, and the keeper's
+  // distribution never left his feet either.
+  const carrier = ballOwner(match);
+  if (carrier && b.z <= 26) {
     // The ball sticks to its owner's feet and follows them.
-    const dir = Math.hypot(owner.vx, owner.vy);
-    const ox = dir > 10 ? (owner.vx / dir) * 24 : 20;
-    const oy = dir > 10 ? (owner.vy / dir) * 24 : 0;
-    b.x = owner.x + ox; b.y = owner.y + oy; b.z = 0;
-    b.vx = owner.vx * 0.9; b.vy = owner.vy * 0.9; b.vz = 0;
+    const dir = Math.hypot(carrier.vx, carrier.vy);
+    const ox = dir > 10 ? (carrier.vx / dir) * 24 : 20;
+    const oy = dir > 10 ? (carrier.vy / dir) * 24 : 0;
+    b.x = carrier.x + ox; b.y = carrier.y + oy; b.z = 0;
+    b.vx = carrier.vx * 0.9; b.vy = carrier.vy * 0.9; b.vz = 0;
   } else {
     b.x += b.vx * dt;
     b.y += b.vy * dt;
