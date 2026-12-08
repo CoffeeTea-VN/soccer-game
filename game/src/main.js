@@ -4,10 +4,10 @@
 import { VIEW_W, VIEW_H, SHOT_CHARGE_MAX } from './config.js';
 import {
   createMatch, startMatch, updateMatch, controlledPlayer, passBall,
-  shootBall, PHASE, formatClock,
+  shootBall, bestPassTarget, PHASE, formatClock,
 } from './world.js';
 import { createInput, attachInput, tickInput, endFrameInput } from './input.js';
-import { drawGame, MENU_BUTTON, AGAIN_BUTTON } from './render.js';
+import { drawGame, MENU_BUTTON, AGAIN_BUTTON, DIFF_BUTTONS } from './render.js';
 import { applyShot } from './shots.js';
 import {
   initAudio, setCrowdLevel, playWhistle, playKick, playPass,
@@ -82,6 +82,17 @@ function drainEvents() {
 function handleMenuInput() {
   const click = logicalClick();
   if (match.phase === PHASE.MENU) {
+    // Difficulty first: a pill click or keys 1 / 2 / 3 pick the level.
+    if (input.diffPressed) {
+      match.difficulty = input.diffPressed;
+      playClick();
+    }
+    for (const btn of DIFF_BUTTONS) {
+      if (inside(click, btn) && match.difficulty !== btn.key) {
+        match.difficulty = btn.key;
+        playClick();
+      }
+    }
     if (inside(click, MENU_BUTTON) || input.passPressed) {
       playClick();
       startMatch(match);
@@ -138,6 +149,18 @@ function runSelftest() {
     stepMatch(3.5);
     ok = check('countdown reaches play', match.phase === PHASE.PLAY) && ok;
 
+    // Difficulty: switching levels never breaks the match, and the pass
+    // hint always names a teammate.
+    match.difficulty = 'legend';
+    stepMatch(0.5);
+    ok = check('difficulty legend runs', match.phase === PHASE.PLAY && match.difficulty === 'legend') && ok;
+    match.difficulty = 'amateur';
+    stepMatch(0.5);
+    ok = check('difficulty amateur runs', match.phase === PHASE.PLAY && match.difficulty === 'amateur') && ok;
+    match.difficulty = 'pro';
+    const hintTarget = bestPassTarget(match, controlledPlayer(match));
+    ok = check('pass hint names a teammate', !!hintTarget && hintTarget.team === 0 && hintTarget !== controlledPlayer(match)) && ok;
+
     // Pass: put the ball at the controlled player's feet, pass, let it travel.
     const ctrl = controlledPlayer(match);
     match.ball.x = ctrl.x + 20; match.ball.y = ctrl.y;
@@ -163,14 +186,29 @@ function runSelftest() {
     }
     ok = check('shot scores a goal', scored && match.score[0] > 0) && ok;
 
-    // Run the clock out: fast-forward to full time.
+    // Run the clock out: fast-forward until the whistle, however many
+    // goal celebrations get in the way.
     match.clock = 1.5;
-    stepMatch(4);
+    for (let i = 0; i < 12 && match.phase !== PHASE.FULLTIME && !match.goldenGoal; i++) stepMatch(1);
     ok = check('clock reaches full time', match.phase === PHASE.FULLTIME || match.goldenGoal) && ok;
-    if (match.phase === PHASE.FULLTIME && match.winner === null && match.goldenGoal) {
-      // Tied: golden goal restarts the match — that is a valid ending path too.
-      stepMatch(2);
+    if (match.goldenGoal) {
+      // Tied: the full-time screen shows for 3s, then Golden Goal restarts.
       ok = check('golden goal restarts after a tie', match.phase === PHASE.COUNTDOWN || match.phase === PHASE.PLAY) && ok;
+      // A golden-goal strike ends the match with a winner.
+      let decided = false;
+      for (let attempt = 0; attempt < 3 && !decided; attempt++) {
+        const fw = match.players[3];
+        fw.x = 950 + attempt * 20; fw.y = 400 - attempt * 30; fw.kickCooldown = 0;
+        match.ball.x = fw.x + 20; match.ball.y = fw.y;
+        match.ball.vx = 0; match.ball.vy = 0; match.ball.z = 0;
+        match.ball.lastTouch = 0;
+        shootBall(match, fw, SHOT_CHARGE_MAX);
+        stepMatch(3);
+        if (match.phase === PHASE.FULLTIME && match.winner !== null) decided = true;
+        if (match.phase === PHASE.GOAL) stepMatch(3.5);
+        if (match.phase === PHASE.COUNTDOWN) stepMatch(1.5);
+      }
+      ok = check('golden goal decides a winner', decided) && ok;
     } else {
       ok = check('a winner is declared', match.winner !== null && match.winner !== undefined) && ok;
     }
@@ -200,6 +238,6 @@ if (shotName) {
   runSelftest();
 } else {
   match.phase = PHASE.MENU;
-  announce('Golden Boot Cup — press Space or click Kick Off');
+  announce('press Space or click Kick Off');
   requestAnimationFrame(frame);
 }

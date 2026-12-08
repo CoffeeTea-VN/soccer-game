@@ -6,7 +6,7 @@ import {
   FORMATION, PLAYER_RADIUS, BALL_RADIUS, WALK_SPEED, SPRINT_SPEED,
   SPRINT_DRAIN, STAMINA_REGEN, BALL_FRICTION, BALL_BOUNCE, GRAVITY,
   PASS_SPEED, SHOT_SPEED, SHOT_CHARGE_MAX, KICKOFF_COUNTDOWN,
-  GOAL_CELEBRATION, makeRng,
+  GOAL_CELEBRATION, DIFFICULTY, makeRng,
 } from './config.js';
 
 export const PHASE = {
@@ -25,7 +25,7 @@ export function createMatch(seed = 7) {
         id: team * 5 + i, team, role, number: i + 1,
         homeX: x, homeY: PITCH.y + fy * PITCH.h,
         x, y: PITCH.y + fy * PITCH.h, vx: 0, vy: 0, stamina: 100, sprinting: false,
-        kickCooldown: 0,
+        kickCooldown: 0, decideIn: 0, // countdown to the AI's next shoot/pass decision
       });
     });
   }
@@ -46,6 +46,7 @@ export function createMatch(seed = 7) {
     events: [], // {kind, text, at} — the match log the HUD and selftest read
     crowd: buildCrowd(rng),
     winner: null,
+    difficulty: 'pro', // menu pick: 'amateur' | 'pro' | 'legend' — scales the away AI
   };
 }
 
@@ -53,14 +54,14 @@ export function createMatch(seed = 7) {
 function buildCrowd(rng) {
   const dots = [];
   const palette = ['#ff5a5a', '#ffd23f', '#4fc3f7', '#ffffff', '#ff9f43', '#7ee081', '#f78fb3'];
-  for (let i = 0; i < 520; i++) {
+  for (let i = 0; i < 440; i++) {
     const side = Math.floor(rng() * 4);
     let x, y;
     if (side === 0) { x = 20 + rng() * (PITCH.x - 30); y = 30 + rng() * (PITCH.h + 60); }
     else if (side === 1) { x = PITCH.x + PITCH.w + 10 + rng() * 70; y = 30 + rng() * (PITCH.h + 60); }
     else if (side === 2) { x = 20 + rng() * 1240; y = 22 + rng() * 62; }
     else { x = 20 + rng() * 1240; y = PITCH.y + PITCH.h + 12 + rng() * 62; }
-    dots.push({ x, y, c: palette[Math.floor(rng() * palette.length)], s: 2.4 + rng() * 2.6, ph: rng() * 6.28 });
+    dots.push({ x, y, c: palette[Math.floor(rng() * palette.length)], s: 2.0 + rng() * 2.2, ph: rng() * 6.28 });
   }
   return dots;
 }
@@ -142,9 +143,11 @@ function moveToward(p, tx, ty, speed, dt) {
 
 // --- Kicks -----------------------------------------------------------------
 
-export function passBall(match, from) {
+// The teammate a pass from `from` would go to: best placed ahead of the
+// ball, biased toward the attack. The HUD draws this as the pass hint, and
+// passBall kicks toward it — one function, so the hint never lies.
+export function bestPassTarget(match, from) {
   const b = match.ball;
-  // Pick the teammate best placed ahead of the ball, biased toward the attack.
   let best = null; let bestScore = -Infinity;
   const dir = attackDirection(from.team);
   for (const p of match.players) {
@@ -156,6 +159,12 @@ export function passBall(match, from) {
     const score = ahead * 2 - dist / 420 + (p.role === 'FW' ? 0.25 : 0);
     if (score > bestScore) { bestScore = score; best = p; }
   }
+  return best;
+}
+
+export function passBall(match, from) {
+  const b = match.ball;
+  const best = bestPassTarget(match, from);
   if (!best) return false;
   const dx = best.x - b.x, dy = best.y - b.y;
   const d = Math.hypot(dx, dy);
@@ -196,12 +205,15 @@ function goalkeeperAI(match, gk, dt) {
   const b = match.ball;
   const gx = ownGoalX(gk.team);
   const dir = gk.team === TEAM_HOME ? 1 : -1;
+  // On higher difficulties the away keeper reads shots sooner and dives
+  // further; the home keeper always plays at Pro level.
+  const diff = gk.team === TEAM_AWAY ? DIFFICULTY[match.difficulty] : DIFFICULTY.pro;
   // Stay on the line between the ball and the centre of the goal, ready to dive.
   const t = Math.min(1, Math.max(0, (b.x - gx) / (PITCH.w * 0.55)));
   const guardX = gx + dir * (14 + 26 * (1 - t));
   const guardY = GOAL_Y + (b.y - GOAL_Y) * 0.32;
   const ballSpeed = Math.hypot(b.vx, b.vy);
-  if (ballSpeed > 520 && Math.abs(b.x - gx) < 260 && b.z < 60) {
+  if (ballSpeed > diff.gkReact && Math.abs(b.x - gx) < diff.gkRange && b.z < 60) {
     // The shot is coming in — dive at where it will cross the line.
     const timeToLine = Math.abs((gx - b.x) / (b.vx || 1));
     const crossY = b.y + b.vy * timeToLine;
@@ -215,6 +227,9 @@ function outfieldAI(match, p, dt, owner) {
   const b = match.ball;
   const teamHasBall = owner && owner.team === p.team;
   const dir = attackDirection(p.team);
+  // The away side's press and marking scale with the menu difficulty; the
+  // home side (your teammates) always plays at Pro level.
+  const diff = p.team === TEAM_AWAY ? DIFFICULTY[match.difficulty] : DIFFICULTY.pro;
   if (teamHasBall && owner === p) {
     // With the ball: dribble upfield, away from the nearest presser.
     const presser = nearestPlayer(match, p.x, p.y, 1 - p.team);
@@ -224,10 +239,16 @@ function outfieldAI(match, p, dt, owner) {
       ty += (p.y > presser.y ? 1 : -1) * 70;
     }
     moveToward(p, tx, Math.max(PITCH.y + 30, Math.min(PITCH.y + PITCH.h - 30, ty)), WALK_SPEED * 0.92, dt);
-    // AI shoots when close, passes when pressed.
+    // AI shoots when close, passes when pressed. The shoot decision is
+    // re-rolled twice a second, so a lower aiShoot (Amateur) really means
+    // the AI passes up chances instead of striking at once.
     const distToGoal = Math.abs(targetGoalX(p.team) - b.x);
     if (distToGoal < 300 && Math.abs(b.y - GOAL_Y) < 130 && p.kickCooldown <= 0) {
-      shootBall(match, p, 0.6 + match.rng() * 0.4);
+      p.decideIn -= dt;
+      if (p.decideIn <= 0) {
+        p.decideIn = 0.5;
+        if (match.rng() < diff.aiShoot) shootBall(match, p, 0.6 + match.rng() * 0.4);
+      }
     } else if (presser && Math.hypot(presser.x - p.x, presser.y - p.y) < 55 && p.kickCooldown <= 0) {
       passBall(match, p);
     }
@@ -241,12 +262,12 @@ function outfieldAI(match, p, dt, owner) {
     // Defending: the nearest player presses the carrier, the rest mark and cover.
     const presser = nearestPlayer(match, b.x, b.y, p.team, 'GK');
     if (presser === p) {
-      moveToward(p, b.x, b.y, SPRINT_SPEED * 0.92, dt);
+      moveToward(p, b.x, b.y, SPRINT_SPEED * 0.92 * diff.press, dt);
     } else {
       // Drop goal-side of your home spot and shadow the ball.
       const gx = ownGoalX(p.team);
       const coverX = p.homeX + (gx - p.homeX) * 0.25 + (b.x - (PITCH.x + PITCH.w / 2)) * 0.12;
-      moveToward(p, coverX, p.homeY + (b.y - GOAL_Y) * 0.2, WALK_SPEED * 0.85, dt);
+      moveToward(p, coverX, p.homeY + (b.y - GOAL_Y) * 0.2, WALK_SPEED * 0.85 * diff.mark, dt);
     }
   }
 }
@@ -346,11 +367,15 @@ function checkBallOut(match) {
 
 function endMatch(match) {
   match.phase = PHASE.FULLTIME;
-  match.phaseTime = 0;
   if (match.score[0] !== match.score[1]) {
+    match.phaseTime = 0;
     match.winner = match.score[0] > match.score[1] ? TEAM_HOME : TEAM_AWAY;
     logEvent(match, 'fulltime', `Full time! ${TEAMS[match.winner].name} win ${match.score[0]}-${match.score[1]}.`);
   } else {
+    // Tied: show the full-time screen for 3 seconds first — the Golden
+    // Goal restart below waits for phaseTime to run out (v1 restarted on
+    // the very next frame, so the tied screen was never seen).
+    match.phaseTime = 3;
     match.winner = null;
     logEvent(match, 'fulltime', `Full time, ${match.score[0]}-${match.score[1]} — Golden Goal extra time!`);
   }
@@ -378,8 +403,9 @@ export function updateMatch(match, input, dt) {
   }
   if (match.phase === PHASE.FULLTIME) {
     updateConfetti(match, dt);
-    // Golden Goal: a tied full-time match restarts instead of ending.
-    if (match.winner === null && !match.goldenGoal) {
+    // Golden Goal: a tied full-time match restarts once its screen has
+    // had its 3 seconds, instead of ending.
+    if (match.winner === null && !match.goldenGoal && match.phaseTime <= 0) {
       match.goldenGoal = true;
       match.clock = 60;
       resetPositions(match, TEAM_AWAY);

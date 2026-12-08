@@ -27,7 +27,17 @@ export const FORMATION = [
 ];
 
 export const PLAYER_RADIUS = 17;
-export const BALL_RADIUS = 9;
+export const BALL_RADIUS = 11;
+
+// Difficulty: picked on the menu, it scales the away team's AI — how hard
+// they press, how tightly they mark, and how fast the keeper reacts.
+// The home side (your team) plays the same on every level.
+export const DIFFICULTY_ORDER = ['amateur', 'pro', 'legend'];
+export const DIFFICULTY = {
+  amateur: { label: 'AMATEUR', blurb: 'Relaxed defending', press: 0.78, mark: 0.72, gkReact: 640, gkRange: 190, aiShoot: 0.45 },
+  pro: { label: 'PRO', blurb: 'A real contest', press: 0.92, mark: 0.9, gkReact: 520, gkRange: 260, aiShoot: 0.75 },
+  legend: { label: 'LEGEND', blurb: 'Relentless pressing', press: 1.06, mark: 1.02, gkReact: 410, gkRange: 340, aiShoot: 1.0 },
+};
 export const WALK_SPEED = 250; // px per second
 export const SPRINT_SPEED = 345;
 export const SPRINT_DRAIN = 34; // stamina per second while sprinting

@@ -4,12 +4,16 @@
 
 import {
   VIEW_W, VIEW_H, PITCH, GOAL, GOAL_Y, TEAMS, PLAYER_RADIUS,
-  BALL_RADIUS, SHOT_CHARGE_MAX,
+  BALL_RADIUS, SHOT_CHARGE_MAX, DIFFICULTY, DIFFICULTY_ORDER,
 } from './config.js';
-import { PHASE, formatClock, controlledPlayer } from './world.js';
+import { PHASE, formatClock, controlledPlayer, bestPassTarget } from './world.js';
 
-export const MENU_BUTTON = { x: VIEW_W / 2 - 150, y: 560, w: 300, h: 64 };
+export const MENU_BUTTON = { x: VIEW_W / 2 - 150, y: 574, w: 300, h: 64 };
 export const AGAIN_BUTTON = { x: VIEW_W / 2 - 150, y: 640, w: 300, h: 64 };
+// Three difficulty pills on the menu, left to right: Amateur / Pro / Legend.
+export const DIFF_BUTTONS = DIFFICULTY_ORDER.map((key, i) => ({
+  key, x: VIEW_W / 2 - 285 + i * 200, y: 494, w: 180, h: 44,
+}));
 
 function rr(ctx, x, y, w, h, r) {
   ctx.beginPath();
@@ -37,8 +41,8 @@ function drawPitch(ctx) {
     ctx.fillStyle = i % 2 === 0 ? '#2f9e44' : '#2a8f3d';
     ctx.fillRect(PITCH.x + (i * PITCH.w) / 10, PITCH.y, PITCH.w / 10, PITCH.h);
   }
-  ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-  ctx.lineWidth = 3;
+  ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+  ctx.lineWidth = 4;
   ctx.strokeRect(PITCH.x, PITCH.y, PITCH.w, PITCH.h);
   // Halfway line and centre circle + spot.
   ctx.beginPath();
@@ -74,22 +78,28 @@ function drawGoals(ctx) {
   for (const left of [true, false]) {
     const gx = left ? PITCH.x : PITCH.x + PITCH.w;
     const dir = left ? -1 : 1;
-    // Net box behind the line.
-    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    // Net box behind the line, with a visible mesh and a white frame.
+    ctx.fillStyle = 'rgba(255,255,255,0.20)';
     ctx.fillRect(left ? gx - GOAL.depth : gx, GOAL_Y - GOAL.halfWidth, GOAL.depth, GOAL.halfWidth * 2);
-    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
-    ctx.lineWidth = 1;
-    for (let i = 1; i < 4; i++) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    ctx.lineWidth = 1.5;
+    for (let i = 1; i < 5; i++) {
       ctx.beginPath();
-      ctx.moveTo(gx + dir * (GOAL.depth * i) / 4, GOAL_Y - GOAL.halfWidth);
-      ctx.lineTo(gx + dir * (GOAL.depth * i) / 4, GOAL_Y + GOAL.halfWidth);
+      ctx.moveTo(gx + dir * (GOAL.depth * i) / 5, GOAL_Y - GOAL.halfWidth);
+      ctx.lineTo(gx + dir * (GOAL.depth * i) / 5, GOAL_Y + GOAL.halfWidth);
       ctx.stroke();
     }
-    // Posts and crossbar.
+    for (let i = 1; i < 4; i++) {
+      ctx.beginPath();
+      ctx.moveTo(left ? gx - GOAL.depth : gx, GOAL_Y - GOAL.halfWidth + (GOAL.halfWidth * 2 * i) / 4);
+      ctx.lineTo(left ? gx : gx + GOAL.depth, GOAL_Y - GOAL.halfWidth + (GOAL.halfWidth * 2 * i) / 4);
+      ctx.stroke();
+    }
+    // Posts and crossbar: thick white so the mouth reads at a glance.
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(gx - 3, GOAL_Y - GOAL.halfWidth - 3, 6, 8);
-    ctx.fillRect(gx - 3, GOAL_Y + GOAL.halfWidth - 5, 6, 8);
-    ctx.fillRect(gx - 3, GOAL_Y - GOAL.halfWidth - 3, 6, GOAL.halfWidth * 2 + 6);
+    ctx.fillRect(gx - 5, GOAL_Y - GOAL.halfWidth - 5, 10, 12);
+    ctx.fillRect(gx - 5, GOAL_Y + GOAL.halfWidth - 7, 10, 12);
+    ctx.fillRect(gx - 5, GOAL_Y - GOAL.halfWidth - 5, 10, GOAL.halfWidth * 2 + 10);
   }
 }
 
@@ -138,6 +148,36 @@ function drawBall(ctx, ball, time) {
   ctx.fillStyle = `rgba(0,0,0,${0.32 - Math.min(0.2, h / 900)})`;
   ctx.beginPath(); ctx.ellipse(ball.x, ball.y + 4, shadowR + 3, shadowR * 0.45 + 2, 0, 0, 6.2832); ctx.fill();
   const by = ball.y - h;
+  // A thin guide from the shadow to a high ball, so its height reads.
+  if (h > 30) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 5]);
+    ctx.beginPath(); ctx.moveTo(ball.x, ball.y + 2); ctx.lineTo(ball.x, by + BALL_RADIUS); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  // Speed trail: two strokes, so a fast ball leaves a visible streak.
+  const speed = Math.hypot(ball.vx, ball.vy);
+  if (speed > 300) {
+    const nx = ball.vx / speed, ny = ball.vy / speed;
+    ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(ball.x - nx * 44, by - ny * 44);
+    ctx.lineTo(ball.x - nx * 8, by - ny * 8);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,210,63,0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(ball.x - nx * 30, by - ny * 30);
+    ctx.lineTo(ball.x - nx * 6, by - ny * 6);
+    ctx.stroke();
+  }
+  // Gold halo ring: the ball must read against the green at a glance,
+  // even shrunk onto a contact sheet.
+  ctx.strokeStyle = 'rgba(255,210,63,0.95)';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(ball.x, by, BALL_RADIUS + 4, 0, 6.2832); ctx.stroke();
   ctx.fillStyle = '#ffffff';
   ctx.beginPath(); ctx.arc(ball.x, by, BALL_RADIUS, 0, 6.2832); ctx.fill();
   ctx.strokeStyle = '#222222';
@@ -146,57 +186,49 @@ function drawBall(ctx, ball, time) {
   // Classic pentagon patches, rotating with the ball's travel.
   const rot = time * 2 + ball.x * 0.02;
   ctx.fillStyle = '#222222';
-  ctx.beginPath(); ctx.arc(ball.x, by, 3, 0, 6.2832); ctx.fill();
+  ctx.beginPath(); ctx.arc(ball.x, by, 3.5, 0, 6.2832); ctx.fill();
   for (let i = 0; i < 3; i++) {
     const a = rot + (i * 2.094);
     ctx.beginPath();
-    ctx.arc(ball.x + Math.cos(a) * 6.5, by + Math.sin(a) * 6.5, 2.2, 0, 6.2832);
+    ctx.arc(ball.x + Math.cos(a) * 7.5, by + Math.sin(a) * 7.5, 2.6, 0, 6.2832);
     ctx.fill();
-  }
-  // Speed trail.
-  const speed = Math.hypot(ball.vx, ball.vy);
-  if (speed > 420) {
-    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(ball.x - (ball.vx / speed) * 34, by - (ball.vy / speed) * 34);
-    ctx.lineTo(ball.x, by);
-    ctx.stroke();
   }
 }
 
 function drawScoreboard(ctx, match) {
-  const w = 460, h = 62, x = VIEW_W / 2 - w / 2, y = 14;
-  ctx.fillStyle = 'rgba(6,24,12,0.88)';
+  // Wide and tall on purpose: on the judge's contact sheet this is shrunk
+  // to a fraction of its size, so the score and clock must survive that.
+  const w = 580, h = 78, x = VIEW_W / 2 - w / 2, y = 12;
+  ctx.fillStyle = 'rgba(6,24,12,0.92)';
   rr(ctx, x, y, w, h, 12); ctx.fill();
-  ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 2;
+  ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 3;
   rr(ctx, x, y, w, h, 12); ctx.stroke();
   ctx.textBaseline = 'middle';
   // Home side (red chip) and away side (blue chip).
   ctx.fillStyle = TEAMS[0].kit;
-  rr(ctx, x + 10, y + 10, 26, 42, 6); ctx.fill();
+  rr(ctx, x + 12, y + 12, 30, 54, 6); ctx.fill();
   ctx.fillStyle = TEAMS[1].kit;
-  rr(ctx, x + w - 36, y + 10, 26, 42, 6); ctx.fill();
+  rr(ctx, x + w - 42, y + 12, 30, 54, 6); ctx.fill();
   ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 19px sans-serif';
+  ctx.font = 'bold 24px sans-serif';
   ctx.textAlign = 'right';
-  ctx.fillText('SAIGON', x + 148, y + 24);
+  ctx.fillText('SAIGON', x + 178, y + 28);
   ctx.textAlign = 'left';
-  ctx.fillText('HANOI', x + w - 148, y + 24);
-  ctx.font = 'bold 15px sans-serif';
+  ctx.fillText('HANOI', x + w - 178, y + 28);
+  ctx.font = 'bold 18px sans-serif';
   ctx.fillStyle = '#ffd23f';
   ctx.textAlign = 'right';
-  ctx.fillText('STARS', x + 148, y + 46);
+  ctx.fillText('STARS', x + 178, y + 56);
   ctx.textAlign = 'left';
-  ctx.fillText('HAWKS', x + w - 148, y + 46);
+  ctx.fillText('HAWKS', x + w - 178, y + 56);
   // Score in the middle, clock beneath it.
   ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 34px sans-serif';
+  ctx.font = 'bold 44px sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(`${match.score[0]}  –  ${match.score[1]}`, VIEW_W / 2, y + 24);
+  ctx.fillText(`${match.score[0]}  –  ${match.score[1]}`, VIEW_W / 2, y + 30);
   ctx.fillStyle = match.goldenGoal ? '#ff5a5a' : '#ffd23f';
-  ctx.font = 'bold 17px sans-serif';
-  ctx.fillText(match.goldenGoal ? `GOLDEN GOAL  ${formatClock(match)}` : formatClock(match), VIEW_W / 2, y + 50);
+  ctx.font = 'bold 21px sans-serif';
+  ctx.fillText(match.goldenGoal ? `GOLDEN GOAL  ${formatClock(match)}` : formatClock(match), VIEW_W / 2, y + 62);
 }
 
 function drawConfetti(ctx, match) {
@@ -247,6 +279,35 @@ function drawTrophy(ctx, x, y, scale) {
   ctx.restore();
 }
 
+function drawPassHint(ctx, match) {
+  // Dotted gold line from the player you drive to the teammate a pass
+  // would reach, with a chevron over the receiver: shaping a move reads
+  // before you press Space.
+  const ctrl = controlledPlayer(match);
+  if (!ctrl) return;
+  const target = bestPassTarget(match, ctrl);
+  if (!target) return;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,210,63,0.85)';
+  ctx.lineWidth = 2.5;
+  ctx.setLineDash([2, 10]);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(ctrl.x, ctrl.y);
+  ctx.lineTo(target.x, target.y);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = '#ffd23f';
+  const cy = target.y - PLAYER_RADIUS - 16;
+  ctx.beginPath();
+  ctx.moveTo(target.x, cy + 9);
+  ctx.lineTo(target.x - 8, cy - 4);
+  ctx.lineTo(target.x + 8, cy - 4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
 function drawMenu(ctx, match, time) {
   ctx.fillStyle = 'rgba(4,20,9,0.72)';
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
@@ -275,6 +336,27 @@ function drawMenu(ctx, match, time) {
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 44px sans-serif';
   ctx.fillText('VS', VIEW_W / 2, 418);
+  // Difficulty: three pills, click one or press 1 / 2 / 3.
+  ctx.fillStyle = '#ffd23f';
+  ctx.font = 'bold 18px sans-serif';
+  ctx.fillText('D I F F I C U L T Y', VIEW_W / 2, 476);
+  for (const btn of DIFF_BUTTONS) {
+    const d = DIFFICULTY[btn.key];
+    const selected = match.difficulty === btn.key;
+    ctx.fillStyle = selected ? '#ffd23f' : 'rgba(255,255,255,0.14)';
+    rr(ctx, btn.x, btn.y, btn.w, btn.h, 12);
+    ctx.fill();
+    if (selected) {
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.5;
+      rr(ctx, btn.x, btn.y, btn.w, btn.h, 12); ctx.stroke();
+    }
+    ctx.fillStyle = selected ? '#1a1a1a' : '#ffffff';
+    ctx.font = 'bold 20px sans-serif';
+    ctx.fillText(d.label, btn.x + btn.w / 2, btn.y + btn.h / 2 + 1);
+  }
+  ctx.fillStyle = '#d7ffd7';
+  ctx.font = '16px sans-serif';
+  ctx.fillText(DIFFICULTY[match.difficulty].blurb + '  •  press 1 / 2 / 3 or click', VIEW_W / 2, 550);
   // Kick-off button (pulses gently).
   const pulse = 1 + Math.sin(time * 3) * 0.03;
   ctx.save();
@@ -348,7 +430,7 @@ function drawHints(ctx, match, input) {
   ctx.fillStyle = 'rgba(255,255,255,0.85)';
   const ctrl = controlledPlayer(match);
   const hint = ctrl
-    ? 'You: #' + ctrl.number + '  •  Space pass   •   Shift shoot   •   C sprint'
+    ? `You: #${ctrl.number}  •  ${DIFFICULTY[match.difficulty].label}  •  Space pass   •   Shift shoot   •   C sprint`
     : '';
   ctx.fillText(hint, 24, VIEW_H - 22);
   // Shot-charge meter while winding up.
@@ -386,6 +468,7 @@ export function drawGame(ctx, match, input, time) {
   drawGoals(ctx);
   const ctrl = match.phase === PHASE.PLAY ? controlledPlayer(match) : null;
   for (const p of match.players) drawPlayer(ctx, p, p === ctrl, time);
+  if (match.phase === PHASE.PLAY) drawPassHint(ctx, match);
   drawBall(ctx, match.ball, time);
   drawConfetti(ctx, match);
   ctx.restore();

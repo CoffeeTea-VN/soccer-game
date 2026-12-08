@@ -10,6 +10,7 @@ export function createInput() {
     shootHeld: false,
     shootCharge: 0,
     shootReleased: false, // consumed by the game loop each frame
+    diffPressed: null, // 'amateur' | 'pro' | 'legend' — consumed by the menu each frame
     mouseX: 0, mouseY: 0,
     clickX: null, clickY: null, // consumed by the game loop each frame
   };
@@ -23,6 +24,8 @@ const KEYMAP = {
   KeyC: 'sprint', KeyL: 'sprint',
 };
 
+const DIFF_KEYS = { Digit1: 'amateur', Digit2: 'pro', Digit3: 'legend' };
+
 function isShootKey(code) { return code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyK'; }
 
 export function attachInput(input, canvas, onFirstGesture) {
@@ -35,6 +38,11 @@ export function attachInput(input, canvas, onFirstGesture) {
     fireGesture();
     const field = KEYMAP[e.code];
     if (field) { input[field] = true; e.preventDefault(); return; }
+    if (DIFF_KEYS[e.code]) {
+      if (!e.repeat) input.diffPressed = DIFF_KEYS[e.code];
+      e.preventDefault();
+      return;
+    }
     if (e.code === 'Space' || e.code === 'KeyJ') {
       if (!e.repeat) input.passPressed = true;
       e.preventDefault();
@@ -77,6 +85,7 @@ export function tickInput(input, dt) {
 export function endFrameInput(input) {
   input.passPressed = false;
   input.shootReleased = false;
+  input.diffPressed = null;
   input.clickX = null;
   input.clickY = null;
 }

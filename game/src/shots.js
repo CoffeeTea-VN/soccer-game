@@ -41,7 +41,7 @@ export function applyShot(match, name) {
     place(match, 1, 4, cx + 380, GOAL_Y + 90);
     place(match, 1, 0, PITCH.x + PITCH.w - 60, GOAL_Y);
     match.ball.x = cx + 156; match.ball.y = GOAL_Y - 88;
-    match.ball.z = 0; match.ball.vx = 300; match.ball.vy = 40; match.ball.vz = 0;
+    match.ball.z = 0; match.ball.vx = 520; match.ball.vy = 60; match.ball.vz = 0;
     match.ball.lastTouch = 0;
     match.events.push({ kind: 'goal', text: 'Saigon Stars score — 1-0.', at: 83 });
     return true;
